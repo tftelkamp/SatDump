@@ -1,6 +1,8 @@
 #include "aaronia_sdr.h"
-#include "dynload.h"
+#include "common/rimgui.h"
 #include "common/utils.h"
+#include "dynload.h"
+#include "utils/string.h"
 
 // #define SPECTRAN_SAMPLERATE_46M 46080000
 #define SPECTRAN_SAMPLERATE_61_44M 61440000
@@ -101,6 +103,7 @@ void AaroniaSource::set_settings(nlohmann::json settings)
     d_enable_amp = getValueOrDefault(d_settings["enable_amp"], d_enable_amp);
     d_enable_preamp = getValueOrDefault(d_settings["enable_preamp"], d_enable_preamp);
     d_rescale = getValueOrDefault(d_settings["rescale"], d_rescale);
+    d_rescale_val = getValueOrDefault(d_settings["rescale_val"], d_rescale_val);
 
     if (is_started)
     {
@@ -118,6 +121,7 @@ nlohmann::json AaroniaSource::get_settings()
     d_settings["enable_amp"] = d_enable_amp;
     d_settings["enable_preamp"] = d_enable_preamp;
     d_settings["rescale"] = d_rescale;
+    d_settings["rescale_val"] = d_rescale_val;
 
     return d_settings;
 }
@@ -225,7 +229,7 @@ void AaroniaSource::start()
     {
         if (rtsa_api->AARTSAAPI_ConfigFind(&aaronia_device, &root, &config, L"device/receiverclock") == AARTSAAPI_OK)
             rtsa_api->AARTSAAPI_ConfigSetString(&aaronia_device, &config, get_spectran_samplerate_str(SPECTRAN_SAMPLERATE_61_44M).c_str());
-        logger->info("Set Spectran receiver clock to %s", ws2s(get_spectran_samplerate_str(SPECTRAN_SAMPLERATE_61_44M)).c_str());
+        logger->info("Set Spectran receiver clock to %s", satdump::ws2s(get_spectran_samplerate_str(SPECTRAN_SAMPLERATE_61_44M)).c_str());
     }
     else
     {
@@ -233,7 +237,7 @@ void AaroniaSource::start()
             rtsa_api->AARTSAAPI_ConfigSetString(&aaronia_device, &config,
                                                 get_spectran_samplerate_str(current_samplerate < SPECTRAN_SAMPLERATE_92M ? SPECTRAN_SAMPLERATE_92M : current_samplerate).c_str());
         logger->info("Set Spectran receiver clock to %s",
-                     ws2s(get_spectran_samplerate_str(current_samplerate < SPECTRAN_SAMPLERATE_92M ? SPECTRAN_SAMPLERATE_92M : current_samplerate)).c_str());
+                     satdump::ws2s(get_spectran_samplerate_str(current_samplerate < SPECTRAN_SAMPLERATE_92M ? SPECTRAN_SAMPLERATE_92M : current_samplerate)).c_str());
     }
 
     int current_decimation = 1;
@@ -398,6 +402,8 @@ void AaroniaSource::drawControlUI()
 
     // Rescaling
     RImGui::Checkbox("Rescale##aaronia_rescale", &d_rescale);
+    if (d_rescale)
+        RImGui::SteppedSliderFloat("Rescale Val", &d_rescale_val, 1.0, 10000);
 }
 
 void AaroniaSource::set_samplerate(uint64_t samplerate)

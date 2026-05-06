@@ -2,13 +2,14 @@
 #include "core/config.h"
 #include "core/plugin.h"
 #include "dynload.h"
+#include <exception>
 
 class AaroniaSDRSupport : public satdump::Plugin
 {
 private:
     static void renderConfig() { ImGui::InputText("RTSA API Path", &rtsa_api_path); }
 
-    static void save() { satdump::config::main_cfg["plugin_settings"]["aaronia_support"] = rtsa_api_path; }
+    static void save() { satdump::satdump_cfg.main_cfg["plugin_settings"]["aaronia_support"] = rtsa_api_path; }
 
 public:
     std::string getID() { return "aaronia_sdr_support"; }
@@ -16,13 +17,26 @@ public:
     void init()
     {
         satdump::eventBus->register_handler<satdump::config::RegisterPluginConfigHandlersEvent>(registerConfigHandler);
-        if (!satdump::config::main_cfg["plugin_settings"]["aaronia_support"].is_null())
-            rtsa_api_path = satdump::config::main_cfg["plugin_settings"]["aaronia_support"];
+        if (!satdump::satdump_cfg.main_cfg["plugin_settings"]["aaronia_support"].is_null())
+            rtsa_api_path = satdump::satdump_cfg.main_cfg["plugin_settings"]["aaronia_support"];
 
-        rtsa_api = new RTSAApiInstance(rtsa_api_path);
+        if (!std::filesystem::exists(rtsa_api_path))
+        {
+            logger->info("Couldn't find RTSA API at  '" + rtsa_api_path + "', not loading!");
+            return;
+        }
 
-        if (rtsa_api->isOpen())
-            satdump::eventBus->register_handler<dsp::RegisterDSPSampleSourcesEvent>(registerSources);
+        try
+        {
+            rtsa_api = new RTSAApiInstance(rtsa_api_path);
+
+            if (rtsa_api->isOpen())
+                satdump::eventBus->register_handler<dsp::RegisterDSPSampleSourcesEvent>(registerSources);
+        }
+        catch (std::exception &e)
+        {
+            logger->error("Failed to load RTSA API! %s", e.what());
+        }
     }
 
     static void registerSources(const dsp::RegisterDSPSampleSourcesEvent &evt)

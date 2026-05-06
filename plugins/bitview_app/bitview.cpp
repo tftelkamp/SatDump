@@ -1,204 +1,239 @@
 #include "bitview.h"
-#include "imgui/imgui_image.h"
+#include "bit_container.h"
+#include "core/style.h"
+#include "imgui/imgui.h"
 #include "imgui/imgui_stdlib.h"
 #include "imgui/implot/implot.h"
-#include <fstream>
-#include "core/style.h"
-
+#include "imgui/implot/implot_internal.h"
+#include <exception>
 #include <fcntl.h>
-#include "common/utils.h"
-#include <filesystem>
+#include <memory>
+#include <string>
 
+#include "libs/muparser/muParser.h"
+#include "libs/muparser/muParserError.h"
 #include "logger.h"
-
-//////
-#include "tools/deframer.h"
-#include "tools/diff_decode.h"
-#include "tools/soft2hard.h"
-#include "tools/ccsds_vcid_splitter.h"
+#include "tools/ccsds_apid_demux/ccsds_apid_demux.h"
+#include "tools/ccsds_vcid_splitter/ccsds_vcid_splitter.h"
+#include "tools/deframer/deframer.h"
+#include "tools/deinterleave/deinterleave.h"
+#include "tools/diff_decode/diff_decode.h"
+#include "tools/soft2hard/soft2hard.h"
+#include "tools/take_skip/take_skip.h"
 
 namespace satdump
 {
-    BitViewApplication::BitViewApplication()
-        : Application("bitview")
+    BitViewHandler::BitViewHandler(std::shared_ptr<BitContainer> c) : bc(c)
     {
+        c->bitview = this;
+        handler_tree_icon = u8"\uf471";
+
+        all_tools.push_back(std::make_shared<TakeSkipTool>());
         all_tools.push_back(std::make_shared<DeframerTool>());
         all_tools.push_back(std::make_shared<DifferentialTool>());
         all_tools.push_back(std::make_shared<Soft2HardTool>());
+        all_tools.push_back(std::make_shared<DeinterleaveTool>());
         all_tools.push_back(std::make_shared<CCSDSVcidSplitterTool>());
+        all_tools.push_back(std::make_shared<CCSDSAPIDDemuxTool>());
+
+        frame_width_exp = std::to_string(bc->d_bitperiod);
     }
 
-    BitViewApplication::~BitViewApplication()
-    {
-    }
+    BitViewHandler::~BitViewHandler() {}
 
-    void BitViewApplication::drawUI()
-    {
-        ImVec2 bitviewer_size = ImGui::GetContentRegionAvail();
-
-        if (ImGui::BeginTable("##bitviewer_table", 2, ImGuiTableFlags_NoBordersInBodyUntilResize | ImGuiTableFlags_Resizable | ImGuiTableFlags_SizingStretchProp))
-        {
-            ImGui::TableSetupColumn("##bitpanel_v", ImGuiTableColumnFlags_None, bitviewer_size.x * panel_ratio);
-            ImGui::TableSetupColumn("##bitview", ImGuiTableColumnFlags_None, bitviewer_size.x * (1.0f - panel_ratio));
-            ImGui::TableNextColumn();
-
-            float left_width = ImGui::GetColumnWidth(0);
-            float right_width = bitviewer_size.x - left_width;
-            if (left_width != last_width && last_width != -1)
-                panel_ratio = left_width / bitviewer_size.x;
-            last_width = left_width;
-
-            ImGui::BeginChild("BitViewerChildPanel", {left_width, float(bitviewer_size.y - 10)});
-            drawPanel();
-            ImGui::EndChild();
-
-            ImGui::TableNextColumn();
-            ImGui::BeginGroup();
-            drawContents();
-            ImGui::EndGroup();
-            ImGui::EndTable();
-        }
-    }
-
-    void renderBitContainers(std::vector<std::shared_ptr<satdump::BitContainer>> &all_bit_containers, std::shared_ptr<satdump::BitContainer> &current_container)
-    {
-        for (int i = 0; i < all_bit_containers.size(); i++)
-        {
-            auto &cont = all_bit_containers[i];
-
-            if (!cont)
-                continue;
-
-            ImGui::TreeNodeEx(cont->getName().c_str(), ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen | (cont == current_container ? ImGuiTreeNodeFlags_Selected : 0));
-            if (ImGui::IsItemClicked())
-            {
-                current_container = cont;
-            }
-            ImGui::TreePush(std::string("##BitViewerTree" + cont->getID()).c_str());
-
-            bool del = false;
-            { // Closing button
-                ImGui::SameLine();
-                ImGui::Text("  ");
-                ImGui::SameLine();
-
-                ImGui::PushStyleColor(ImGuiCol_Text, style::theme.red.Value);
-                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4());
-                ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0);
-                if (ImGui::SmallButton(std::string(u8"\uf00d##dataset" + cont->getName()).c_str()))
-                {
-                    logger->info("Closing bit container " + cont->getName());
-                    del = true;
-                }
-                ImGui::PopStyleVar();
-                ImGui::PopStyleColor(2);
-            }
-
-            renderBitContainers(cont->all_bit_containers, current_container);
-            ImGui::TreePop();
-
-            if (del)
-                cont.reset();
-        }
-    }
-
-    void BitViewApplication::drawPanel()
+    void BitViewHandler::drawMenu()
     {
         if (is_busy)
             style::beginDisabled();
-        if (ImGui::CollapsingHeader("Files##bitview", ImGuiTreeNodeFlags_DefaultOpen))
+
+        if (ImGui::CollapsingHeader("Display", ImGuiTreeNodeFlags_DefaultOpen))
         {
-            ImGui::Text("Load File :");
-            if (select_bitfile_dialog.draw() && select_bitfile_dialog.isValid())
+            if (!bc->d_frame_mode)
             {
-                try
-                {
-                    all_bit_containers.push_back(std::make_shared<BitContainer>(std::filesystem::path(select_bitfile_dialog.getPath()).stem().string(), select_bitfile_dialog.getPath()));
-                }
-                catch (std::exception &e)
-                {
-                    logger->error("Could not load file: %s", e.what());
-                }
-            }
 
-            ImGui::Separator();
-
-            renderBitContainers(all_bit_containers, current_bit_container);
-        }
-        if (ImGui::CollapsingHeader("Control"))
-        {
-            if (current_bit_container)
-            {
-                double vv = current_bit_container->d_bitperiod;
-                if (ImGui::InputDouble("Period", &vv))
+                if (ImGui::InputText("Period (Bits)", &frame_width_exp))
                 {
-                    current_bit_container->d_bitperiod = vv;
-                    current_bit_container->init_bitperiod();
-                    current_bit_container->forceUpdateAll();
-                }
-
-                if (ImGui::RadioButton("Bits", current_bit_container->d_display_mode == 0))
-                {
-                    current_bit_container->d_display_mode = 0;
-                    current_bit_container->forceUpdateAll();
-                }
-                if (ImGui::RadioButton("Bytes", current_bit_container->d_display_mode == 1))
-                {
-                    current_bit_container->d_display_mode = 1;
-                    current_bit_container->forceUpdateAll();
-                }
-            }
-        }
-        if (is_busy)
-            style::endDisabled();
-        if (ImGui::CollapsingHeader("Tools"))
-        {
-            if (current_bit_container)
-            {
-                for (auto &tool : all_tools)
-                {
-                    ImGui::Separator();
-                    ImGui::Text("%s", tool->getName().c_str());
-                    ImGui::Separator();
-
-                    tool->renderMenu(current_bit_container, is_busy);
-
-                    if (tool->needToProcess())
+                    try
                     {
-                        tool->setProcessed();
-                        auto func = [this, tool](int)
+                        mu::Parser equParser;
+                        equParser.SetExpr(frame_width_exp);
+                        int nout = 0;
+                        double *out = equParser.Eval(nout);
+
+                        if (nout == 1)
                         {
-                            tool->process(current_bit_container, process_progress);
-                            is_busy = false;
-                        };
-                        is_busy = true;
-                        process_threadp.push(func);
+                            bc->d_bitperiod = *out;
+                            bc->init_display();
+                        }
+                        else
+                        {
+                            logger->error("Error parsing bit period! Expression must have 1 output");
+                        }
+                    }
+                    catch (mu::ParserError &)
+                    {
                     }
                 }
-
-                ImGui::Spacing();
-
-                ImGui::ProgressBar(process_progress);
             }
+
+            if (ImGui::RadioButton("Bits", bc->d_display_mode == 0 && !custom_bit_depth && bc->d_display_bits == 1))
+            {
+                bc->d_display_mode = 0;
+                custom_bit_depth = false;
+                bc->d_display_bits = 1;
+                bc->init_display();
+            }
+
+            ImGui::SameLine();
+
+            if (ImGui::RadioButton("Bytes", bc->d_display_mode == 0 && !custom_bit_depth && bc->d_display_bits == 8))
+            {
+                bc->d_display_mode = 0;
+                custom_bit_depth = false;
+                bc->d_display_bits = 8;
+                bc->init_display();
+            }
+
+            ImGui::SameLine();
+
+            if (ImGui::RadioButton("Custom", bc->d_display_mode == 0 && custom_bit_depth))
+            {
+                bc->d_display_mode = 0;
+                custom_bit_depth = true;
+                bc->d_display_bits = 10;
+                bc->init_display();
+            }
+
+            if (ImGui::RadioButton("ASCII", bc->d_display_mode == 1))
+            {
+                custom_bit_depth = false;
+                bc->d_display_mode = 1;
+                bc->init_display();
+            }
+
+            if (custom_bit_depth)
+            {
+                if (ImGui::InputInt("Bit Depth", &bc->d_display_bits))
+                {
+                    if (bc->d_display_bits > 32)
+                        bc->d_display_bits = 32;
+                    if (bc->d_display_bits < 1)
+                        bc->d_display_bits = 1;
+                    bc->init_display();
+                }
+            }
+
+            if (!bc->d_is_temporary)
+            {
+                if (ImGui::Button("Reload"))
+                {
+                    auto bbc = bc;
+                    bc = std::make_shared<BitContainer>(bbc->getName(), bbc->getFilePath(), bbc->frames);
+                    bc->d_bitperiod = bbc->d_bitperiod;
+                    bc->d_display_mode = bbc->d_display_mode;
+                    bc->d_display_bits = bbc->d_display_bits;
+                    bc->init_display();
+                    bc->bitview = this;
+                }
+            }
+        }
+
+        if (is_busy)
+            style::endDisabled();
+
+        for (auto &tool : all_tools)
+        {
+            if (ImGui::CollapsingHeader((tool->getName()).c_str()))
+            {
+                ImGui::PushID((tool->getName()).c_str());
+                tool->renderMenu(bc, is_busy);
+                ImGui::PopID();
+
+                if (tool->needToProcess())
+                {
+                    tool->setProcessed();
+                    auto func = [this, tool]()
+                    {
+                        try
+                        {
+                            tool->process(bc, process_progress);
+                        }
+                        catch (std::exception &e)
+                        {
+                            logger->error("Error running tool! %s", e.what());
+                        }
+                        is_busy = false;
+                    };
+                    is_busy = true;
+                    process_task.push(func);
+                }
+            }
+        }
+
+        ImGui::Spacing();
+
+        ImGui::ProgressBar(process_progress);
+
+        ImGui::Separator();
+
+        if (ImGui::Button("Find Sync"))
+        {
+            auto func = [this]()
+            {
+                auto ptr = bc->get_ptr();
+                auto sz = bc->get_ptr_size();
+
+                bc->highlights.clear();
+
+                for (int i = 0; i < (sz / 8) - 4; i++)
+                {
+                    if (ptr[i + 0] == 0x1a && ptr[i + 1] == 0xcf && ptr[i + 2] == 0xfc && ptr[i + 3] == 0x1d)
+                        bc->highlights.push_back({(size_t)i * 8, 64, 0, 0, 255});
+                }
+
+                is_busy = false;
+            };
+            is_busy = true;
+            process_task.push(func);
         }
     }
 
-    void BitViewApplication::drawContents()
+    void BitViewHandler::drawMenuBar() {}
+
+    void BitViewHandler::drawContextMenu()
     {
-        ImVec2 window_size = ImGui::GetContentRegionAvail();
+        // Delete all subhandlers quickly
+        if (subhandlers.size() && ImGui::MenuItem("Clear Subhandlers"))
+        {
+            for (auto &h : subhandlers)
+                delSubHandler(h);
+        }
+    }
 
-        if (current_bit_container)
-            current_bit_container->doUpdateTextures();
+    void BitViewHandler::drawContents(ImVec2 win_size)
+    {
+        ImVec2 window_size = win_size;
 
-        ImPlot::BeginPlot("MainPlot", window_size, ImPlotFlags_Equal | ImPlotFlags_NoLegend);
+        bc->doUpdateTextures();
+
+        ImPlot::BeginPlot("##BitView", window_size, ImPlotFlags_Equal | ImPlotFlags_NoLegend);
         ImPlot::SetupAxes(nullptr, nullptr, 0, ImPlotAxisFlags_Invert);
 
         ImPlotRect c = ImPlot::GetPlotLimits();
-        if (current_bit_container)
-            current_bit_container->doDrawPlotTextures(c);
+        bc->doDrawPlotTextures(c);
 
         // ImPlot::GetPlotDrawList()->AddRectFilled(ImPlot::PlotToPixels({0, 0}), ImPlot::PlotToPixels({1, 1}), ImColor(255, 0, 0, 255 * 0.5));
 
+        if (reset_view)
+        {
+            ImPlot::GetCurrentPlot()->XAxis(0).SetRange(ImPlotRange(0, 512));
+            ImPlot::GetCurrentPlot()->YAxis(0).SetRange(ImPlotRange(0, 512));
+            reset_view = false;
+        }
+
         ImPlot::EndPlot();
+
+        if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
+            reset_view = true;
     }
-}
+} // namespace satdump

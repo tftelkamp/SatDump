@@ -1,21 +1,25 @@
 #include "module_meteor_msumr_lrpt.h"
-#include <fstream>
-#include "common/ccsds/ccsds_time.h"
+#include "../../meteor.h"
 #include "common/ccsds/ccsds_aos/demuxer.h"
 #include "common/ccsds/ccsds_aos/vcdu.h"
-#include "logger.h"
-#include <filesystem>
-#include <cstring>
-#include "lrpt_msumr_reader.h"
-#include "imgui/imgui.h"
-#include "../../meteor.h"
-#include "products/image_products.h"
-#include <ctime>
-#include "products/dataset.h"
-#include "resources.h"
+#include "common/ccsds/ccsds_time.h"
+#include "common/tracking/tle.h"
 #include "common/utils.h"
-#include "nlohmann/json_utils.h"
+#include "core/resources.h"
+#include "imgui/imgui.h"
+#include "init.h"
+#include "logger.h"
+#include "lrpt_msumr_reader.h"
 #include "msumr_tlm.h"
+#include "nlohmann/json_utils.h"
+#include "offsets.h"
+#include "products/dataset.h"
+#include "products/image_product.h"
+#include "utils/stats.h"
+#include <cstring>
+#include <ctime>
+#include <filesystem>
+#include <fstream>
 
 #define BUFFER_SIZE 8192
 
@@ -23,22 +27,21 @@ namespace meteor
 {
     namespace msumr
     {
-        void createMSUMRProduct(satdump::ImageProducts &product, double timestamp, int norad, int msumr_serial_number,
-                                nlohmann::json &calib_cfg, uint8_t lrpt_channels)
+        void createMSUMRProduct(satdump::products::ImageProduct &product, double timestamp, int norad, int msumr_serial_number, nlohmann::json &calib_cfg, uint8_t lrpt_channels,
+                                std::vector<double> &timestamps, std::string sat_name)
         {
-            product.bit_depth = 8;
+            auto msu_cfg = loadJsonFile(resources::getResourcePath("calibration/MSU-MR.json"));
+
             product.instrument_name = "msu_mr";
-            product.has_timestamps = true;
-            product.timestamp_type = satdump::ImageProducts::TIMESTAMP_MULTIPLE_LINES;
-            product.set_tle(satdump::general_tle_registry->get_from_norad_time(norad, timestamp));
+            auto tle = satdump::db_tle->get_from_norad_time(norad, timestamp);
             if (msumr_serial_number == 0) // M2
-                product.set_proj_cfg(loadJsonFile(resources::getResourcePath("projections_settings/meteor_m2_msumr_lrpt.json")));
+                product.set_proj_cfg_tle_timestamps(loadJsonFile(resources::getResourcePath("projections_settings/meteor_m2_msumr_lrpt.json")), tle, timestamps);
             else if (msumr_serial_number == 3) // M2-3
-                product.set_proj_cfg(loadJsonFile(resources::getResourcePath("projections_settings/meteor_m2-3_msumr_lrpt.json")));
+                product.set_proj_cfg_tle_timestamps(loadJsonFile(resources::getResourcePath("projections_settings/meteor_m2-3_msumr_lrpt.json")), tle, timestamps);
             else if (msumr_serial_number == 4) // M2-4
-                product.set_proj_cfg(loadJsonFile(resources::getResourcePath("projections_settings/meteor_m2-4_msumr_lrpt.json")));
+                product.set_proj_cfg_tle_timestamps(loadJsonFile(resources::getResourcePath("projections_settings/meteor_m2-4_msumr_lrpt.json")), tle, timestamps);
             else // Default to M2
-                product.set_proj_cfg(loadJsonFile(resources::getResourcePath("projections_settings/meteor_m2_msumr_lrpt.json")));
+                product.set_proj_cfg_tle_timestamps(loadJsonFile(resources::getResourcePath("projections_settings/meteor_m2_msumr_lrpt.json")), tle, timestamps);
 
             bool has_calib = false;
             for (auto &this_temp : calib_cfg["vars"]["temps"])
@@ -50,50 +53,52 @@ namespace meteor
                 }
             }
 
+            if (msu_cfg["vis"].contains(sat_name))
+            {
+                calib_cfg["vars"]["vis"] = msu_cfg["vis"][sat_name];
+                has_calib = true;
+            }
+            else
+                logger->warn("No visible calibration coefficients for this satellite yet!");
+
             if (has_calib)
             {
-                product.set_calibration(calib_cfg);
+                product.set_calibration("meteor_msumr", calib_cfg);
                 int next_channel = 0;
                 if ((1 << 0) & lrpt_channels)
                 {
-                    product.set_calibration_type(next_channel, satdump::ImageProducts::CALIB_REFLECTANCE);
-                    product.set_wavenumber(next_channel, 0);
-                    product.set_calibration_default_radiance_range(next_channel, 0, 1);
+                    product.set_channel_unit(0, CALIBRATION_ID_REFLECTIVE_RADIANCE);
+                    product.set_channel_wavenumber(0, msu_cfg["wavenumbers"][0].get<double>());
                     next_channel++;
                 }
                 if ((1 << 1) & lrpt_channels)
                 {
-                    product.set_calibration_type(next_channel, satdump::ImageProducts::CALIB_REFLECTANCE);
-                    product.set_wavenumber(next_channel, 0);
-                    product.set_calibration_default_radiance_range(next_channel, 0, 1);
+                    product.set_channel_unit(1, CALIBRATION_ID_REFLECTIVE_RADIANCE);
+                    product.set_channel_wavenumber(1, msu_cfg["wavenumbers"][1].get<double>());
                     next_channel++;
                 }
                 if ((1 << 2) & lrpt_channels)
                 {
-                    product.set_calibration_type(next_channel, satdump::ImageProducts::CALIB_REFLECTANCE);
-                    product.set_wavenumber(next_channel, 0);
-                    product.set_calibration_default_radiance_range(next_channel, 0, 1);
+                    product.set_channel_unit(2, CALIBRATION_ID_REFLECTIVE_RADIANCE);
+                    product.set_channel_wavenumber(2, msu_cfg["wavenumbers"][2].get<double>());
                     next_channel++;
                 }
                 if ((1 << 3) & lrpt_channels)
                 {
-                    product.set_calibration_type(next_channel, satdump::ImageProducts::CALIB_RADIANCE);
-                    product.set_wavenumber(next_channel, 2695.9743);
-                    product.set_calibration_default_radiance_range(next_channel, 0.05, 1);
+                    product.set_channel_unit(3, CALIBRATION_ID_EMISSIVE_RADIANCE);
+                    product.set_channel_wavenumber(3, msu_cfg["wavenumbers"][3].get<double>());
                     next_channel++;
                 }
                 if ((1 << 4) & lrpt_channels)
                 {
-                    product.set_calibration_type(next_channel, satdump::ImageProducts::CALIB_RADIANCE);
-                    product.set_wavenumber(next_channel, 925.4075);
-                    product.set_calibration_default_radiance_range(next_channel, 30, 120);
+                    product.set_channel_unit(4, CALIBRATION_ID_EMISSIVE_RADIANCE);
+                    product.set_channel_wavenumber(4, msu_cfg["wavenumbers"][4].get<double>());
                     next_channel++;
                 }
                 if ((1 << 5) & lrpt_channels)
                 {
-                    product.set_calibration_type(next_channel, satdump::ImageProducts::CALIB_RADIANCE);
-                    product.set_wavenumber(next_channel, 839.8979);
-                    product.set_calibration_default_radiance_range(next_channel, 30, 120);
+                    product.set_channel_unit(5, CALIBRATION_ID_EMISSIVE_RADIANCE);
+                    product.set_channel_wavenumber(5, msu_cfg["wavenumbers"][5].get<double>());
                     next_channel++;
                 }
             }
@@ -101,7 +106,8 @@ namespace meteor
                 logger->warn("Analog telemetry missing from transmission. Calibration is disabled!");
         }
 
-        METEORMSUMRLRPTDecoderModule::METEORMSUMRLRPTDecoderModule(std::string input_file, std::string output_file_hint, nlohmann::json parameters) : ProcessingModule(input_file, output_file_hint, parameters)
+        METEORMSUMRLRPTDecoderModule::METEORMSUMRLRPTDecoderModule(std::string input_file, std::string output_file_hint, nlohmann::json parameters)
+            : ProcessingModule(input_file, output_file_hint, parameters)
         {
         }
 
@@ -178,7 +184,7 @@ namespace meteor
                                 }
 
                                 for (int channel = 0; channel < 6; channel++)
-                                    calibration_info[channel].push_back({ words10_bits[channel * 2], words10_bits[channel * 2 + 1] });
+                                    calibration_info[channel].push_back({words10_bits[channel * 2], words10_bits[channel * 2 + 1]});
                             }
                         }
                     }
@@ -197,7 +203,7 @@ namespace meteor
             logger->info("Writing images.... (Can take a while)");
 
             // Identify satellite, and apply per-sat settings...
-            int msumr_serial_number = most_common(msumr_ids.begin(), msumr_ids.end(), -1);
+            int msumr_serial_number = satdump::most_common(msumr_ids.begin(), msumr_ids.end(), -1);
             msumr_ids.clear();
             logger->trace("MSU-MR ID %d", msumr_serial_number);
 
@@ -205,11 +211,11 @@ namespace meteor
             if (d_parameters.contains("satellite_number") && d_parameters["satellite_number"].is_string())
             {
                 std::string override_sat = d_parameters["satellite_number"];
-                std::transform(override_sat.begin(), override_sat.end(), override_sat.begin(),
-                               [](unsigned char c)
-                               { return std::toupper(c); });
+                std::transform(override_sat.begin(), override_sat.end(), override_sat.begin(), [](unsigned char c) { return std::toupper(c); });
 
-                if (override_sat == "M2")
+                if (override_sat == "M1")
+                    msumr_serial_number = -1;
+                else if (override_sat == "M2")
                     msumr_serial_number = 0;
                 else if (override_sat == "M2-1")
                     msumr_serial_number = 1;
@@ -220,12 +226,13 @@ namespace meteor
                 else if (override_sat == "M2-4")
                     msumr_serial_number = 4;
                 else if (override_sat != "AUTO")
-                    logger->warn("Invalid METEOR satellite \"%s\" provided. Using transmitted ID!",
-                                 d_parameters["satellite_number"].get<std::string>().c_str());
+                    logger->warn("Invalid METEOR satellite \"%s\" provided. Using transmitted ID!", d_parameters["satellite_number"].get<std::string>().c_str());
             }
 
             std::string sat_name = "Unknown Meteor";
-            if (msumr_serial_number == 0)
+            if (msumr_serial_number == -1)
+                sat_name = "METEOR-M1";
+            else if (msumr_serial_number == 0)
                 sat_name = "METEOR-M2";
             else if (msumr_serial_number == 1)
                 sat_name = "METEOR-M2-1";
@@ -237,7 +244,9 @@ namespace meteor
                 sat_name = "METEOR-M2-4";
 
             int norad = 0;
-            if (msumr_serial_number == 0)
+            if (msumr_serial_number == -1)
+                norad = 35865; // M2
+            else if (msumr_serial_number == 0)
                 norad = 40069; // M2
             else if (msumr_serial_number == 1)
                 norad = 0; // M2-1, failed launch
@@ -265,34 +274,36 @@ namespace meteor
             calib_cfg["vars"]["views"] = nlohmann::json::array();
             calib_cfg["vars"]["temps"] = nlohmann::json::array();
 
-            satdump::ImageProducts msumr_products;
-            std::vector<satdump::ImageProducts::ImageHolder> msumr_images;
+            satdump::products::ImageProduct msumr_products;
+            std::vector<satdump::products::ImageProduct::ImageHolder> msumr_images;
             for (int i = 0; i < 6; i++)
             {
                 image::Image img = msureader.getChannel(i);
                 logger->info("MSU-MR Channel %d Lines  : %zu", i + 1, img.height());
                 if (img.size() > 0)
                 {
-                    msumr_images.push_back({ "MSU-MR-" + std::to_string(i + 1), std::to_string(i + 1), img, {}, 8 });
+                    msumr_images.push_back({i, "MSU-MR-" + std::to_string(i + 1), std::to_string(i + 1), img, 10,
+                                            satdump::ChannelTransform().init_affine(1, 1, msumr::get_x_offset(msumr_serial_number, i).first, msumr::get_x_offset(msumr_serial_number, i).second)});
                     lrpt_channels |= 1 << i;
-                    nlohmann::json channel_views = nlohmann::json::array();
-                    channel_views[0] = nlohmann::json::array();
-                    channel_views[1] = nlohmann::json::array();
-                    for (double &this_timestamp : msureader.timestamps)
-                    {
-                        if (telemetry_timestamps.count(this_timestamp) == 0)
-                        {
-                            channel_views[0].push_back(0);
-                            channel_views[1].push_back(0);
-                        }
-                        else
-                        {
-                            channel_views[0].push_back(calibration_info[i][telemetry_timestamps[this_timestamp]].first);
-                            channel_views[1].push_back(calibration_info[i][telemetry_timestamps[this_timestamp]].second);
-                        }
-                    }
-                    calib_cfg["vars"]["views"].push_back(channel_views);
                 }
+
+                nlohmann::json channel_views = nlohmann::json::array();
+                channel_views[0] = nlohmann::json::array();
+                channel_views[1] = nlohmann::json::array();
+                for (double &this_timestamp : msureader.timestamps)
+                {
+                    if (telemetry_timestamps.count(this_timestamp) == 0)
+                    {
+                        channel_views[0].push_back(0);
+                        channel_views[1].push_back(0);
+                    }
+                    else
+                    {
+                        channel_views[0].push_back(calibration_info[i][telemetry_timestamps[this_timestamp]].first);
+                        channel_views[1].push_back(calibration_info[i][telemetry_timestamps[this_timestamp]].second);
+                    }
+                }
+                calib_cfg["vars"]["views"][i] = channel_views;
             }
 
             for (double &this_timestamp : msureader.timestamps)
@@ -303,16 +314,15 @@ namespace meteor
                     calib_cfg["vars"]["temps"].push_back(msu_mr_telemetry_calib[telemetry_timestamps[this_timestamp]]);
             }
 
-            createMSUMRProduct(msumr_products, get_median(msureader.timestamps), norad, msumr_serial_number, calib_cfg, lrpt_channels);
             msumr_products.images.swap(msumr_images);
-            msumr_products.set_timestamps(msureader.timestamps);
+            createMSUMRProduct(msumr_products, satdump::get_median(msureader.timestamps), norad, msumr_serial_number, calib_cfg, lrpt_channels, msureader.timestamps, sat_name);
             msumr_products.save(directory);
             msumr_products.images.clear(); // Free up memory
 
             // Products dataset
-            satdump::ProductDataSet dataset;
+            satdump::products::DataSet dataset;
             dataset.satellite_name = sat_name;
-            dataset.timestamp = get_median(msureader.timestamps);
+            dataset.timestamp = satdump::get_median(msureader.timestamps);
             dataset.products_list.push_back("MSU-MR");
 
             if (d_parameters.contains("fill_missing") && d_parameters["fill_missing"])
@@ -340,14 +350,14 @@ namespace meteor
                                 {
                                     for (size_t j = 1; j < i - last_good_view; j++)
                                     {
-                                        calib_cfg["vars"]["views"][channel][0][last_good_view + j] = (int)((int)calib_cfg["vars"]["views"][channel][0][last_good_view] +
-                                                                                                           ((int)calib_cfg["vars"]["views"][channel][0][i] -
-                                                                                                            (int)calib_cfg["vars"]["views"][channel][0][last_good_view]) *
-                                                                                                               ((double)j / double(i - last_good_view)));
-                                        calib_cfg["vars"]["views"][channel][1][last_good_view + j] = (int)((int)calib_cfg["vars"]["views"][channel][1][last_good_view] +
-                                                                                                           ((int)calib_cfg["vars"]["views"][channel][1][i] -
-                                                                                                            (int)calib_cfg["vars"]["views"][channel][1][last_good_view]) *
-                                                                                                               ((double)j / double(i - last_good_view)));
+                                        calib_cfg["vars"]["views"][channel][0][last_good_view + j] =
+                                            (int)((int)calib_cfg["vars"]["views"][channel][0][last_good_view] +
+                                                  ((int)calib_cfg["vars"]["views"][channel][0][i] - (int)calib_cfg["vars"]["views"][channel][0][last_good_view]) *
+                                                      ((double)j / double(i - last_good_view)));
+                                        calib_cfg["vars"]["views"][channel][1][last_good_view + j] =
+                                            (int)((int)calib_cfg["vars"]["views"][channel][1][last_good_view] +
+                                                  ((int)calib_cfg["vars"]["views"][channel][1][i] - (int)calib_cfg["vars"]["views"][channel][1][last_good_view]) *
+                                                      ((double)j / double(i - last_good_view)));
                                     }
                                 }
                                 last_good_view = i;
@@ -361,15 +371,14 @@ namespace meteor
                     }
                 }
 
-                satdump::ImageProducts filled_products;
-                createMSUMRProduct(filled_products, get_median(msureader.timestamps), norad, msumr_serial_number, calib_cfg, lrpt_channels);
+                satdump::products::ImageProduct filled_products;
                 for (int i = 0; i < 6; i++)
                 {
                     image::Image img = msureader.getChannel(i, max_fill_lines);
                     if (img.size() > 0)
-                        filled_products.images.push_back({"MSU-MR-" + std::to_string(i + 1), std::to_string(i + 1), img, {}, 8});
+                        filled_products.images.push_back({i, "MSU-MR-" + std::to_string(i + 1), std::to_string(i + 1), img, 10});
                 }
-                filled_products.set_timestamps(msureader.timestamps);
+                createMSUMRProduct(filled_products, satdump::get_median(msureader.timestamps), norad, msumr_serial_number, calib_cfg, lrpt_channels, msureader.timestamps, sat_name);
                 filled_products.save(fill_directory);
                 dataset.products_list.push_back("MSU-MR (Filled)");
             }
@@ -387,17 +396,9 @@ namespace meteor
             ImGui::End();
         }
 
-        std::string METEORMSUMRLRPTDecoderModule::getID()
-        {
-            return "meteor_msumr_lrpt";
-        }
+        std::string METEORMSUMRLRPTDecoderModule::getID() { return "meteor_msumr_lrpt"; }
 
-        std::vector<std::string> METEORMSUMRLRPTDecoderModule::getParameters()
-        {
-            return {};
-        }
-
-        std::shared_ptr<ProcessingModule> METEORMSUMRLRPTDecoderModule::getInstance(std::string input_file, std::string output_file_hint, nlohmann::json parameters)
+        std::shared_ptr<satdump::pipeline::ProcessingModule> METEORMSUMRLRPTDecoderModule::getInstance(std::string input_file, std::string output_file_hint, nlohmann::json parameters)
         {
             return std::make_shared<METEORMSUMRLRPTDecoderModule>(input_file, output_file_hint, parameters);
         }
