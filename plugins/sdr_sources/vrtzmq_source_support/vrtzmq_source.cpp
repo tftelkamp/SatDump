@@ -78,8 +78,8 @@ void VrtzmqSource::run_thread()
                     int16_t img;
                     memcpy(&img, (char*)&buffer[vrt_packet.offset+i]+2, 2);
                     // convert to float32 and normalize
-                    float_data[2*i] = (float)re / 65535;
-                    float_data[2*i+1] = (float)img / 65535;
+                    float_data[2*i] = (float)re / 32768.0;
+                    float_data[2*i+1] = (float)img / 32768.0;
                 }
                 // fill satdump buffer
                 memcpy(output_stream->writeBuf, float_data, 2*vrt_packet.num_rx_samps*sizeof(float));

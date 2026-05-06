@@ -35,7 +35,7 @@ protected:
     dt_ext_context_type dt_ext_context;
     tracker_ext_context_type tracker_ext_context;
 
-    widgets::NotatedNum<uint64_t> current_samplerate = widgets::NotatedNum<uint64_t>("Samplerate##vrtzmq", 0, "sps");
+    satdump::widgets::NotatedNum<uint64_t> current_samplerate = satdump::widgets::NotatedNum<uint64_t>("Samplerate##vrtzmq", 0, "sps");
 
     std::string error;
 
