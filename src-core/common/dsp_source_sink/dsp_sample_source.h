@@ -29,6 +29,7 @@ namespace dsp
         std::shared_ptr<dsp::stream<complex_t>> output_stream;
         nlohmann::json d_settings;
         uint64_t d_frequency;
+        int64_t d_xconv_freq;
         std::string d_sdr_id;
 
     protected:
@@ -50,6 +51,9 @@ namespace dsp
 
         virtual void set_frequency(uint64_t frequency) { d_frequency = frequency; }
         virtual uint64_t get_frequency() { return d_frequency; }
+
+        virtual void set_xconv_freq(int64_t frequency) { d_xconv_freq = frequency; }
+        virtual int64_t get_xconv_freq() { return d_xconv_freq; }
 
         virtual void set_samplerate(uint64_t samplerate) = 0; // This should set the samplerate of the device
         virtual uint64_t get_samplerate() = 0;                // This should return the current samplerate of the device

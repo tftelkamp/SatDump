@@ -1,5 +1,7 @@
 .vscode
 build
+old_build
+test_build
 android/local.properties
 android/SatDump/.cxx
 android/.gradle

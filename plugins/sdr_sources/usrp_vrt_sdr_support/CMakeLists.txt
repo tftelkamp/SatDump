@@ -1,0 +1,18 @@
+cmake_minimum_required(VERSION 3.12)
+project(usrp_vrt_sdr_support)
+
+find_library(UHD_LIBRARY uhd)
+find_package(ZMQ REQUIRED)
+find_package(VRT REQUIRED)
+include_directories(${ZMQ_INCLUDE_DIRS} ${VRT_INCLUDE_DIRS})
+
+if(UHD_LIBRARY)
+    message("Building with USRP+VRT support")
+    file(GLOB_RECURSE usrp_vrt_sdr_support_CPPS *.cpp)
+    add_library(usrp_vrt_sdr_support SHARED ${usrp_vrt_sdr_support_CPPS})
+    target_include_directories(usrp_vrt_sdr_support PUBLIC src)
+    target_link_libraries(usrp_vrt_sdr_support PUBLIC satdump_core ${UHD_LIBRARY} ${ZMQ_LIBRARIES} ${VRT_LIBRARIES})
+    install(TARGETS usrp_vrt_sdr_support DESTINATION ${CMAKE_INSTALL_LIBDIR}/satdump/plugins)
+else()
+    message("UHD Library could not be found! Not building.")
+endif()

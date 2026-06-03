@@ -208,6 +208,7 @@ namespace satdump
                 xconv_freq = xconverter_frequency * 1e6 - xconv_freq;
 
             source_ptr->set_frequency(xconv_freq);
+            source_ptr->set_xconv_freq(xconverter_frequency * 1e6);
             if (fft_plot)
             {
                 fft_plot->frequency = freq_hz;

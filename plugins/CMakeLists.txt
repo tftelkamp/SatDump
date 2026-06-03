@@ -369,10 +369,16 @@ if(PLUGIN_LITEXM2SDR_SDR_SUPPORT)
   add_subdirectory(sdr_sources/litexm2sdr_sdr_support)
 endif()
 
-option(PLUGIN_USRP_SDR_SUPPORT "Enable USRP SDR Support plugin" ON)
+option(PLUGIN_USRP_SDR_SUPPORT "Enable USRP SDR Support plugin" OFF)
 
 if(PLUGIN_USRP_SDR_SUPPORT)
   add_subdirectory(sdr_sources/usrp_sdr_support)
+endif()
+
+option(PLUGIN_USRP_VRT_SDR_SUPPORT "Enable USRP+VRT SDR Support plugin" ON)
+
+if(PLUGIN_USRP_VRT_SDR_SUPPORT)
+  add_subdirectory(sdr_sources/usrp_vrt_sdr_support)
 endif()
 
 option(PLUGIN_RTLSDR_SDR_SUPPORT "Enable RTL-SDR SDR Support plugin" ON)
@@ -490,7 +496,7 @@ if(PLUGIN_AAUDIO_SINK)
 endif()
 
 # ##############################################################################
-option(PLUGIN_BOCHUM_SUPPORT "Enable Bochum-specific plugin" OFF)
+option(PLUGIN_BOCHUM_SUPPORT "Enable Bochum-specific plugin" ON)
 
 if(PLUGIN_BOCHUM_SUPPORT)
   add_subdirectory(bochum_support)
