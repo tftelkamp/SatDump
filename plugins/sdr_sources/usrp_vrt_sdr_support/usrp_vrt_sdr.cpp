@@ -1,5 +1,4 @@
 #include "usrp_vrt_sdr.h"
-#include "../../src-interface/recorder/recorder.h"
 
 void USRPVRTSource::set_gains()
 {
