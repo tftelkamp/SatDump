@@ -90,6 +90,7 @@ nlohmann::json USRPVRTSource::get_settings()
 
     d_settings["channel"] = channel;
     d_settings["antenna"] = antenna;
+    d_settings["gain"] = gain;
     d_settings["instance"] = instance;
     d_settings["use_pps"] = use_pps;
     d_settings["external_ref"] = external_ref;
