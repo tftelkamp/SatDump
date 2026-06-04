@@ -22,17 +22,17 @@ protected:
     uhd::rx_streamer::sptr usrp_streamer;
     uhd::gain_range_t gain_range;
 
-    satdump::widgets::NotatedNum<uint64_t> current_samplerate = satdump::widgets::NotatedNum<uint64_t>("Samplerate##usrp_vrt", 0, "sps");
+    satdump::widgets::NotatedNum<uint64_t> current_samplerate = satdump::widgets::NotatedNum<uint64_t>("Samplerate##usrp_vrt_rate", 0, "sps");
+    satdump::widgets::NotatedNum<int64_t> current_lo_offset = satdump::widgets::NotatedNum<int64_t>("LO offset##usrp_vrt_lo", 0, "Hz");
 
     std::string channel_option_str;
     std::vector<std::string> usrp_antennas;
     std::string antenna_option_str;
-    int selected_bit_depth = 1;
 
     int channel = 0;
     int antenna = 0;
     float gain = 0;
-    int bit_depth = 16;
+    int lo_offset = 0;
 
     // VRT
     int port = 50100;
@@ -42,7 +42,7 @@ protected:
 
     bool use_pps = false;
     bool external_ref = false;
-    bool int_second = false;
+    bool int_second = true;
 
     bool first_frame = true;
 

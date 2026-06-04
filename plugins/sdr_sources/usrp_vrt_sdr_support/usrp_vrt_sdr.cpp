@@ -25,13 +25,7 @@ void USRPVRTSource::open_sdr()
     addr["num_recv_frames"] = "1900"; // RX buffer size
 #endif
 
-    // addr["send_frame_size"] = "8000";      // TX frame size
-    // addr["num_send_frames"] = "1900";      // TX buffer size
-
     usrp_device = uhd::usrp::multi_usrp::make(addr);
-
-    // uhd::meta_range_t master_clock_range = usrp_device->get_master_clock_rate_range();
-    // usrp_device->set_master_clock_rate(master_clock_range.stop());
 
     uhd::usrp::subdev_spec_t sub_boards = usrp_device->get_rx_subdev_spec();
     channel_option_str = "";
@@ -66,8 +60,8 @@ void USRPVRTSource::open_channel()
         usrp_device->set_time_source("external");
     }
 
-    logger->info("Clock source is %s", usrp_device->get_clock_source(0).c_str());
-    logger->info("Time source is %s", usrp_device->get_time_source(0).c_str());
+    logger->info("USRP Clock source is %s", usrp_device->get_clock_source(0).c_str());
+    logger->info("USRP Time source is %s", usrp_device->get_time_source(0).c_str());
 }
 
 void USRPVRTSource::set_settings(nlohmann::json settings)
@@ -77,12 +71,13 @@ void USRPVRTSource::set_settings(nlohmann::json settings)
     channel = getValueOrDefault(d_settings["channel"], channel);
     antenna = getValueOrDefault(d_settings["antenna"], antenna);
     gain = getValueOrDefault(d_settings["gain"], gain);
-    bit_depth = getValueOrDefault(d_settings["bit_depth"], bit_depth);
+    instance = getValueOrDefault(d_settings["instance"], instance);
+    use_pps = getValueOrDefault(d_settings["use_pps"], use_pps);
+    external_ref = getValueOrDefault(d_settings["external_ref"], external_ref);
+    int_second = getValueOrDefault(d_settings["int_second"], int_second);
+    lo_offset = getValueOrDefault(d_settings["lo_offset"], lo_offset);
 
-    if (bit_depth == 8)
-        selected_bit_depth = 0;
-    else if (bit_depth == 16)
-        selected_bit_depth = 1;
+    current_lo_offset.set(lo_offset);    
 
     if (is_started)
     {
@@ -95,9 +90,12 @@ nlohmann::json USRPVRTSource::get_settings()
 
     d_settings["channel"] = channel;
     d_settings["antenna"] = antenna;
-    d_settings["gain"] = gain;
-    d_settings["bit_depth"] = bit_depth;
-
+    d_settings["instance"] = instance;
+    d_settings["use_pps"] = use_pps;
+    d_settings["external_ref"] = external_ref;
+    d_settings["int_second"] = int_second;
+    d_settings["lo_offset"] = current_lo_offset.get();
+   
     return d_settings;
 }
 
@@ -124,7 +122,6 @@ void USRPVRTSource::start()
 
     // ZMQ
     context = zmq_ctx_new();
-    // zmq_ctx_set (context, ZMQ_IO_THREADS, io_threads);
 
     uint16_t main_port = DEFAULT_MAIN_PORT + MAX_CHANNELS*instance;
 
@@ -144,9 +141,6 @@ void USRPVRTSource::start()
     open_channel();
 
     uint64_t current_samplerate_value = current_samplerate.get();
-
-    // satdump::RecorderApplication ra;
-    // int decimation = ra.getXConv();
 
     logger->debug("Set USRP samplerate to " + std::to_string(current_samplerate_value));
     usrp_device->set_rx_rate(current_samplerate_value, channel);
@@ -178,7 +172,6 @@ void USRPVRTSource::start()
             uhd::time_spec_t set_pps_time = uhd::time_spec_t(integer_time + pps_offset);
             logger->info("Wait for PPS sync...");
             usrp_device->set_time_unknown_pps(set_pps_time);
-            // boost::this_thread::sleep_for(boost::chrono::milliseconds(2100));
             std::this_thread::sleep_for(std::chrono::milliseconds(2100));
             gettimeofday(&time_now, nullptr);
             usrp_seconds = usrp_device->get_time_now().get_full_secs();
@@ -230,7 +223,6 @@ void USRPVRTSource::vrtzmq(uhd::rx_metadata_t md, int cnt) {
     // Context
     if (time_since_last_context > std::chrono::milliseconds(VRT_CONTEXT_INTERVAL)) {
         last_context = now;
-        // logger->info("Context update");
 
         uint32_t buffer[VRT_DATA_PACKET_SIZE];
 
@@ -255,12 +247,12 @@ void USRPVRTSource::vrtzmq(uhd::rx_metadata_t md, int cnt) {
 
         int64_t if_freq = DSPSampleSource::get_xconv_freq();
 
-        pc.if_context.bandwidth                         = usrp_device->get_rx_bandwidth(channel); // 0.8*usrp->get_rx_rate(); // bandwith is set to 80% of sample rate
+        pc.if_context.bandwidth                         = usrp_device->get_rx_bandwidth(channel);
         pc.if_context.sample_rate                       = usrp_device->get_rx_rate(channel);
         pc.if_context.rf_reference_frequency            = usrp_device->get_rx_freq(channel) + if_freq;
         pc.if_context.rf_reference_frequency_offset     = 0;
-        pc.if_context.if_reference_frequency            = if_freq; // 0 for Zero-IF
-        pc.if_context.if_band_offset                    = 0; //lo_offset;  //todo
+        pc.if_context.if_reference_frequency            = if_freq;
+        pc.if_context.if_band_offset                    = lo_offset;
         pc.if_context.gain.stage1                       = usrp_device->get_rx_gain(channel);
         pc.if_context.gain.stage2                       = 0;
 
@@ -275,19 +267,24 @@ void USRPVRTSource::vrtzmq(uhd::rx_metadata_t md, int cnt) {
             pc.if_context.timestamp_calibration_time = timestamp_calibration_time;
         }
 
+        if (context_changed)
+            pc.if_context.context_field_change_indicator = true;
+        else
+            pc.if_context.context_field_change_indicator = false;
+
         int32_t rv = vrt_write_packet(&pc, buffer, VRT_DATA_PACKET_SIZE, true);
         if (rv < 0) {
             fprintf(stderr, "Failed to write packet: %s\n", vrt_string_error(rv));
         }
         zmq_send (zmq_server, buffer, rv*4, 0);
+
+        context_changed = false;
     }
 
     // DATA
     p.fields.integer_seconds_timestamp = md.time_spec.get_full_secs();
     p.fields.fractional_seconds_timestamp = (uint64_t)1e12 * md.time_spec.get_frac_secs();
     p.header.packet_count = (uint8_t)frame_count%16;
-
-    // std::shared_ptr<dsp::stream<complex_t>> output_stream;
 
     int16_t iq_buffer[VRT_SAMPLES_PER_PACKET*2];
 
@@ -353,8 +350,10 @@ void USRPVRTSource::set_frequency(uint64_t frequency)
 {
     if (is_started)
     {
-        usrp_device->set_rx_freq(frequency, channel);
-        logger->debug("Set USRP frequency to %d", frequency);
+        lo_offset = current_lo_offset.get();
+        uhd::tune_request_t tune_request(frequency, lo_offset);
+        usrp_device->set_rx_freq(tune_request, channel);
+        logger->debug("Set USRP frequency to %d with lo offset %d", frequency, lo_offset);
     }
     DSPSampleSource::set_frequency(frequency);
 }
@@ -374,20 +373,9 @@ void USRPVRTSource::drawControlUI()
 
     RImGui::Combo("Antenna", &antenna, antenna_option_str.c_str());
 
-    // samplerate_widget.render();
     current_samplerate.draw();
+    current_lo_offset.draw();
 
-    // if (RImGui::Combo("Bit depth", &selected_bit_depth,
-    //                   "8-bits\0"
-    //                   "16-bits\0"))
-    // {
-    //     if (selected_bit_depth == 0)
-    //         bit_depth = 8;
-    //     else if (selected_bit_depth == 1)
-    //         bit_depth = 16;
-    // }
-
-    // ImGui::InputInt("Port##usrp_vrt_port", &port);
     ImGui::InputInt("Instance##usrp_vrt_instance", &instance);
     ImGui::Checkbox("External Reference##usrp_vrt_ext_ref", &external_ref);
     ImGui::Checkbox("PPS sync##usrp_vrt_pps", &use_pps);
