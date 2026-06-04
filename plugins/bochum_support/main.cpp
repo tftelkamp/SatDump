@@ -224,8 +224,9 @@ namespace bochum
         
         if (fabs(curr_freq - freq) > 1e6)
         {
-            satdump::eventBus->fire_event<satdump::RecorderSetFrequencyEvent>({freq});
-            logger->warn("[Bochum] Set frequency to %f", freq);
+            int64_t integer_freq = freq;
+            satdump::eventBus->fire_event<satdump::RecorderSetFrequencyEvent>({(double)integer_freq});
+            logger->warn("[Bochum] Set frequency to %f", (double)integer_freq);
             ui_mtx.lock();
             curr_freq = freq;
             ui_mtx.unlock();
