@@ -75,7 +75,7 @@ void USRPVRTSource::set_settings(nlohmann::json settings)
     use_pps = getValueOrDefault(d_settings["use_pps"], use_pps);
     external_ref = getValueOrDefault(d_settings["external_ref"], external_ref);
     int_second = getValueOrDefault(d_settings["int_second"], int_second);
-    lo_offset = getValueOrDefault(d_settings["lo_offset"], lo_offset);
+    lo_offset = getValueOrDefault(d_settings["sdr_lo_offset"], lo_offset);
 
     current_lo_offset.set(lo_offset);    
 
@@ -94,7 +94,7 @@ nlohmann::json USRPVRTSource::get_settings()
     d_settings["use_pps"] = use_pps;
     d_settings["external_ref"] = external_ref;
     d_settings["int_second"] = int_second;
-    d_settings["lo_offset"] = current_lo_offset.get();
+    d_settings["sdr_lo_offset"] = current_lo_offset.get();
    
     return d_settings;
 }
